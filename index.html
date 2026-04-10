@@ -1,0 +1,776 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>우주 피하기 게임: 최종 보스와 엔딩</title>
+  <style>
+    * { box-sizing: border-box; }
+
+    body {
+      margin: 0;
+      height: 100vh;
+      width: 100vw;
+      background-color: #0b0c10;
+      background-image: 
+        radial-gradient(white, rgba(255,255,255,.2) 2px, transparent 40px),
+        radial-gradient(white, rgba(255,255,255,.15) 1px, transparent 30px),
+        radial-gradient(white, rgba(255,255,255,.1) 2px, transparent 40px);
+      background-size: 550px 550px, 350px 350px, 250px 250px;
+      background-position: 0 0, 40px 60px, 130px 270px;
+      animation: stars 60s linear infinite;
+      font-family: Arial, sans-serif;
+      overflow: hidden;
+    }
+
+    @keyframes stars {
+      0% { background-position: 0 0, 40px 60px, 130px 270px; }
+      100% { background-position: 0 1000px, 40px 1060px, 130px 1270px; }
+    }
+
+    #game-container {
+      width: 100%;
+      height: 100%;
+      position: relative;
+      overflow: hidden;
+    }
+
+    #hud {
+      position: absolute;
+      top: 15px;
+      left: 20px;
+      right: 20px;
+      display: flex;
+      justify-content: space-between;
+      gap: 15px;
+      z-index: 20;
+      pointer-events: none;
+      font-weight: bold;
+      color: #fff;
+      font-size: 18px;
+    }
+
+    .hud-box {
+      background: rgba(0, 0, 0, 0.6);
+      padding: 10px 20px;
+      border-radius: 12px;
+      backdrop-filter: blur(8px);
+      box-shadow: 0 4px 6px rgba(0,0,0,0.5);
+      border: 1px solid rgba(255,255,255,0.2);
+    }
+
+    #dash-ui {
+      color: #ffd700;
+    }
+
+    #player {
+      width: 50px;
+      height: 50px;
+      position: absolute;
+      bottom: 30px;
+      border-radius: 12px;
+      background: linear-gradient(180deg, #00f2fe, #4facfe);
+      box-shadow: 0 0 20px rgba(0, 242, 254, 0.6);
+      z-index: 10;
+      transition: background 0.2s, box-shadow 0.2s, transform 0.2s;
+    }
+
+    #player.dashing {
+      background: linear-gradient(180deg, #ffe000, #799f0c);
+      box-shadow: 0 0 30px rgba(255, 224, 0, 0.9);
+      transform: scale(1.1);
+      opacity: 0.9;
+    }
+
+    #boss {
+      width: 160px;
+      height: 80px;
+      position: absolute;
+      top: 50px;
+      border-radius: 26px;
+      background: linear-gradient(180deg, #ff0844, #ffb199);
+      box-shadow: 0 0 30px rgba(255, 8, 68, 0.6);
+      display: none;
+      z-index: 8;
+    }
+
+    #boss::before {
+      content: "";
+      position: absolute;
+      inset: 14px 18px;
+      border-radius: 18px;
+      background: rgba(0, 0, 0, 0.3);
+    }
+
+    #boss::after {
+      content: "BOSS";
+      position: absolute;
+      inset: 0;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      font-weight: 900;
+      font-size: 24px;
+      letter-spacing: 3px;
+      color: white;
+      text-shadow: 0 2px 8px rgba(0, 0, 0, 0.8);
+    }
+
+    #boss-hp-container {
+      position: absolute;
+      top: -20px;
+      left: 0;
+      width: 100%;
+      height: 12px;
+      background: rgba(255, 255, 255, 0.2);
+      border: 2px solid #fff;
+      border-radius: 6px;
+      overflow: hidden;
+    }
+
+    #boss-hp-fill {
+      width: 100%;
+      height: 100%;
+      background: #39ff14;
+      transition: width 0.1s ease, background 0.3s;
+    }
+
+    .obstacle {
+      position: absolute;
+      border-radius: 50%;
+      z-index: 6;
+      will-change: transform, left, top;
+    }
+
+    .normal { background: radial-gradient(circle at 30% 30%, #fecaca, #ef4444 62%, #991b1b); box-shadow: 0 0 15px rgba(239, 68, 68, 0.5); }
+    .fast { background: radial-gradient(circle at 30% 30%, #fde68a, #f59e0b 62%, #b45309); box-shadow: 0 0 15px rgba(245, 158, 11, 0.5); }
+    .zigzag { background: radial-gradient(circle at 30% 30%, #c4b5fd, #8b5cf6 62%, #6d28d9); box-shadow: 0 0 15px rgba(139, 92, 246, 0.5); }
+    .tracker { background: radial-gradient(circle at 30% 30%, #a7f3d0, #10b981 62%, #047857); box-shadow: 0 0 15px rgba(16, 185, 129, 0.5); }
+    .fake_tracker { background: radial-gradient(circle at 30% 30%, #fde68a, #f97316 62%, #c2410c); box-shadow: 0 0 15px rgba(249, 115, 22, 0.5); }
+    .predictor { background: radial-gradient(circle at 30% 30%, #bfdbfe, #3b82f6 62%, #1d4ed8); box-shadow: 0 0 15px rgba(59, 130, 246, 0.5); }
+    .splitter { background: radial-gradient(circle at 30% 30%, #fbcfe8, #ec4899 62%, #be185d); box-shadow: 0 0 15px rgba(236, 72, 153, 0.5); }
+    .wide { background: radial-gradient(circle at 30% 30%, #ddd6fe, #7c3aed 62%, #5b21b6); box-shadow: 0 0 15px rgba(124, 58, 237, 0.5); border-radius: 20px; }
+    .bouncer { background: radial-gradient(circle at 30% 30%, #fff1f2, #fb7185 62%, #e11d48); box-shadow: 0 0 15px rgba(225, 29, 72, 0.5); }
+    .shard { background: radial-gradient(circle at 30% 30%, #ffffff, #fb7185 62%, #e11d48); box-shadow: 0 0 15px rgba(225, 29, 72, 0.5); }
+
+    /* 게임 오버 창 */
+    #game-over {
+      position: absolute;
+      inset: 0;
+      display: none;
+      flex-direction: column;
+      justify-content: center;
+      align-items: center;
+      gap: 20px;
+      background: rgba(0, 0, 0, 0.85);
+      z-index: 30;
+      color: white;
+      text-align: center;
+    }
+    #game-over h1 { margin: 0; font-size: 60px; text-shadow: 0 0 20px red; }
+    #game-over p { margin: 0; font-size: 24px; opacity: 0.9; }
+    .btn {
+      border: none;
+      border-radius: 12px;
+      padding: 15px 30px;
+      color: white;
+      font-size: 22px;
+      font-weight: bold;
+      cursor: pointer;
+      transition: 0.2s;
+    }
+    #restart-btn {
+      background: #22c55e;
+      box-shadow: 0 0 15px #22c55e;
+    }
+    #restart-btn:hover { background: #16a34a; transform: scale(1.05); }
+
+    /* ✨ 클리어(엔딩) 창 */
+    #game-clear {
+      position: absolute;
+      inset: 0;
+      display: none;
+      flex-direction: column;
+      justify-content: center;
+      align-items: center;
+      gap: 20px;
+      background: rgba(10, 20, 50, 0.9);
+      z-index: 30;
+      color: white;
+      text-align: center;
+    }
+    #game-clear h1 { margin: 0; font-size: 70px; color: #ffd700; text-shadow: 0 0 30px #ffaa00; }
+    #game-clear p { margin: 0; font-size: 24px; opacity: 0.9; color: #a7f3d0; }
+    #clear-restart-btn {
+      background: #3b82f6;
+      box-shadow: 0 0 15px #3b82f6;
+    }
+    #clear-restart-btn:hover { background: #2563eb; transform: scale(1.05); }
+
+    #hint {
+      position: absolute;
+      left: 50%;
+      bottom: 20px;
+      transform: translateX(-50%);
+      z-index: 12;
+      font-size: 16px;
+      font-weight: bold;
+      color: #fff;
+      background: rgba(0, 0, 0, 0.6);
+      border: 1px solid rgba(255,255,255,0.4);
+      padding: 8px 16px;
+      border-radius: 999px;
+      pointer-events: none;
+    }
+  </style>
+</head>
+<body>
+  <div id="game-container">
+    <div id="hud">
+      <div class="hud-box" id="score-ui">Score: 0</div>
+      <div class="hud-box" id="level-ui">Level: 1</div>
+      <div class="hud-box" id="mode-ui">Mode: Normal</div>
+      <div class="hud-box" id="dash-ui">🚀 Dash: READY</div>
+    </div>
+
+    <div id="boss">
+      <div id="boss-hp-container">
+        <div id="boss-hp-fill"></div>
+      </div>
+    </div>
+    
+    <div id="player"></div>
+
+    <div id="game-over">
+      <h1>Game Over!</h1>
+      <p>우주의 먼지가 되었습니다.</p>
+      <button id="restart-btn" class="btn">다시 시작 (Enter)</button>
+    </div>
+
+    <div id="game-clear">
+      <h1>🏆 VICTORY! 🏆</h1>
+      <p>4번째 보스를 무찌르고 우주의 평화를 지켰습니다!</p>
+      <button id="clear-restart-btn" class="btn">새 게임 시작 (Enter)</button>
+    </div>
+
+    <div id="hint">← → 이동 / <b>Spacebar</b> 1회 무적 대시 (5초)</div>
+  </div>
+
+  <script>
+    const container = document.getElementById("game-container");
+    const player = document.getElementById("player");
+    const bossEl = document.getElementById("boss");
+    const bossHpFill = document.getElementById("boss-hp-fill");
+    const scoreUI = document.getElementById("score-ui");
+    const levelUI = document.getElementById("level-ui");
+    const modeUI = document.getElementById("mode-ui");
+    const dashUI = document.getElementById("dash-ui");
+    const gameOverUI = document.getElementById("game-over");
+    const gameClearUI = document.getElementById("game-clear");
+    const restartBtn = document.getElementById("restart-btn");
+    const clearRestartBtn = document.getElementById("clear-restart-btn");
+
+    let W = window.innerWidth;
+    let H = window.innerHeight;
+    
+    window.addEventListener('resize', () => {
+        W = window.innerWidth;
+        H = window.innerHeight;
+    });
+
+    const playerW = 50;
+    const basePlayerSpeed = 12; 
+
+    let playerX = (W - playerW) / 2;
+    let playerVX = 0;
+
+    let score = 0;
+    let level = 1;
+    let gameOver = false;
+    let gameCleared = false; // ✨ 게임 클리어 상태 변수
+
+    let obstacles = [];
+    let keys = { left: false, right: false };
+
+    let regularSpawnTimer = 0;
+    let bossWaveTimer = 0;
+    let bossPhaseTime = 0;
+    
+    let bossMode = false;
+    let nextBossScore = 50;
+    let bossEncounter = 1;
+    let bossMaxHP = 0;
+    let bossCurrentHP = 0;
+    let boss = null;
+
+    let hasDash = true;     
+    let isDashing = false;  
+    let dashTimer = 0;      
+
+    let rafId = null;
+    let lastTime = 0;
+
+    function clamp(v, min, max) { return Math.max(min, Math.min(max, v)); }
+
+    function updatePlayer() {
+      player.style.left = playerX + "px";
+    }
+
+    function updateHUD() {
+      scoreUI.textContent = `Score: ${score}`;
+      levelUI.textContent = `Level: ${level}`;
+      
+      if(bossMode) {
+          // 마지막 4번째 보스일 경우 텍스트 강조
+          modeUI.textContent = bossEncounter === 4 ? `🔥 FINAL BOSS 🔥` : `🚨 BOSS Lv.${bossEncounter} 🚨`;
+          modeUI.style.color = bossEncounter === 4 ? "#ff00ff" : "#ff4d4d";
+          modeUI.style.textShadow = "0 0 10px " + (bossEncounter === 4 ? "#ff00ff" : "red");
+      } else {
+          modeUI.textContent = `다음 보스: ${nextBossScore}점`;
+          modeUI.style.color = "#fff";
+          modeUI.style.textShadow = "none";
+      }
+
+      if (hasDash) {
+          dashUI.textContent = "🚀 Dash: READY";
+          dashUI.style.color = "#39ff14"; 
+      } else if (isDashing) {
+          dashUI.textContent = `🔥 DASHING!! (${Math.ceil(dashTimer/1000)}s)`;
+          dashUI.style.color = "#ffd700"; 
+      } else {
+          dashUI.textContent = "❌ Dash: EMPTY";
+          dashUI.style.color = "#ff4d4d"; 
+      }
+    }
+
+    function updateBossHP() {
+      const pct = Math.max(0, (bossCurrentHP / bossMaxHP) * 100);
+      bossHpFill.style.width = pct + "%";
+      
+      if(pct > 50) bossHpFill.style.background = "#39ff14";
+      else if(pct > 20) bossHpFill.style.background = "#ffd700";
+      else bossHpFill.style.background = "#ff0000";
+    }
+
+    function clearObstacles() {
+      obstacles.forEach((o) => o.el.remove());
+      obstacles = [];
+    }
+
+    function removeBoss() {
+      if (boss && boss.el) boss.el.remove();
+      boss = null;
+      bossEl.style.display = "none";
+    }
+
+    function chooseWeightedType() {
+      const weights = [
+        ["normal", Math.max(62 - level * 5, 8)],
+        ["fast", 10 + level * 1.4],
+        ["zigzag", 8 + level * 1.2],
+        ["tracker", 6 + level * 0.35],
+        ["fake_tracker", level >= 2 ? 4 + level * 0.8 : 0],
+        ["predictor", level >= 3 ? 4 + level * 0.7 : 0],
+        ["wide", level >= 2 ? 4 + level * 0.25 : 0],
+        ["splitter", level >= 4 ? 3 + level * 0.55 : 0],
+        ["bouncer", level >= 5 ? 2 + level * 0.4 : 0]
+      ].filter(([, w]) => w > 0);
+
+      const total = weights.reduce((sum, [, w]) => sum + w, 0);
+      let r = Math.random() * total;
+
+      for (const [type, weight] of weights) {
+        r -= weight;
+        if (r <= 0) return type;
+      }
+      return "normal";
+    }
+
+    function spawnObstacle(type, options = {}) {
+      const el = document.createElement("div");
+      el.className = `obstacle ${type}`;
+
+      let size = 36;
+      let speed = 4;
+      let x = options.x ?? Math.random() * (W - size);
+      let y = options.y ?? -100;
+
+      let vx = 0;
+      let homing = 0;
+      let zigzagAmp = 0;
+      let zigzagPhase = Math.random() * Math.PI * 2;
+      let splitDone = false;
+      let lureTime = 0;
+      let straightAfterLure = false;
+      let predictorTargetX = 0;
+
+      let speedMultiplier = H > 800 ? 1.5 : 1.2;
+      if (options.source === "boss") {
+          speedMultiplier *= Math.min(2.5, 1 + (bossEncounter * 0.15));
+      }
+
+      switch (type) {
+        case "normal": size = 30 + Math.random() * 20; speed = (3.5 + level * 0.3) * speedMultiplier; break;
+        case "fast": size = 25 + Math.random() * 10; speed = (5.5 + level * 0.5) * speedMultiplier; break;
+        case "zigzag": size = 30 + Math.random() * 15; speed = (3.5 + level * 0.3) * speedMultiplier; zigzagAmp = 40 + level * 3; break;
+        case "tracker": size = 28 + Math.random() * 10; speed = (2.0 + level * 0.1) * speedMultiplier; homing = 0.0015 + level * 0.0001; break;
+        case "fake_tracker": size = 28 + Math.random() * 10; speed = (2.5 + level * 0.2) * speedMultiplier; homing = 0.002 + level * 0.0001; lureTime = 700 - level * 10; break;
+        case "predictor": size = 30 + Math.random() * 15; speed = (3.5 + level * 0.2) * speedMultiplier; homing = 0.002; predictorTargetX = options.predictorTargetX ?? x; break;
+        case "splitter": size = 40 + Math.random() * 15; speed = (4.0 + level * 0.3) * speedMultiplier; break;
+        case "wide": size = 120 + Math.random() * 50; el.style.height = "30px"; speed = (3.0 + level * 0.2) * speedMultiplier; break;
+        case "bouncer": size = 30 + Math.random() * 15; speed = (4.0 + level * 0.3) * speedMultiplier; vx = (Math.random() < 0.5 ? -1 : 1) * (3.0 + level * 0.2); break;
+        case "shard": size = 18 + Math.random() * 10; speed = (5.5 + level * 0.4) * speedMultiplier; vx = options.vx ?? (Math.random() < 0.5 ? -1 : 1) * 3.5; break;
+      }
+
+      if(type !== "wide") {
+          el.style.width = size + "px";
+          el.style.height = size + "px";
+      } else {
+          el.style.width = size + "px";
+      }
+      
+      el.style.left = x + "px";
+      el.style.top = y + "px";
+
+      container.appendChild(el);
+
+      obstacles.push({
+        el, type, x, y, size, speed, vx, homing, zigzagAmp,
+        zigzagPhase, splitDone, source: options.source || "regular",
+        age: 0, lureTime, straightAfterLure, predictorTargetX
+      });
+    }
+
+    function spawnRegularObstacle() {
+      const type = chooseWeightedType();
+      if (type === "predictor") {
+        const predictedFrames = Math.max(30, (H - 110) / (3.5 * 1.5));
+        const predictedShift = playerVX * predictedFrames * 0.8;
+        const targetX = clamp(playerX + predictedShift, 0, W - 30);
+        spawnObstacle("predictor", { predictorTargetX: targetX });
+        return;
+      }
+      spawnObstacle(type);
+    }
+
+    function spawnShardPair(x, y) {
+      spawnObstacle("shard", { x: clamp(x - 20, 0, W - 20), y, vx: -4 });
+      spawnObstacle("shard", { x: clamp(x + 20, 0, W - 20), y, vx: 4 });
+    }
+
+    function startBossPhase() {
+      bossMode = true;
+      regularSpawnTimer = 0;
+      bossWaveTimer = 0;
+      bossPhaseTime = 0;
+      clearObstacles(); 
+
+      bossMaxHP = 20 + (bossEncounter * 15);
+      bossCurrentHP = bossMaxHP;
+      updateBossHP();
+
+      bossEl.style.display = "block";
+      boss = { x: (W - 160) / 2, y: 50 };
+      bossEl.style.left = boss.x + "px";
+      bossEl.style.top = boss.y + "px";
+      updateHUD();
+    }
+
+    function spawnBossWave() {
+      if (!boss) return;
+      const centerX = boss.x + 80;
+      const pattern = Math.floor(Math.random() * 5);
+      const span = W / 6; 
+
+      if (pattern === 0) {
+        for (let i = 1; i <= 5; i++) spawnObstacle("fast", { x: (span * i) - 15, y: 140, source: "boss" });
+      } else if (pattern === 1) {
+        for (let i = 1; i <= 4; i++) spawnObstacle("zigzag", { x: (W / 5 * i) - 15, y: 140, source: "boss" });
+      } else if (pattern === 2) {
+        spawnObstacle("tracker", { x: W * 0.1, y: 140, source: "boss" });
+        spawnObstacle("tracker", { x: W * 0.9, y: 140, source: "boss" });
+        spawnObstacle("predictor", {
+          x: centerX - 15, y: 140, source: "boss",
+          predictorTargetX: clamp(playerX + playerVX * 40, 0, W - 30)
+        });
+      } else if (pattern === 3) {
+        spawnObstacle("fake_tracker", { x: centerX - 40, y: 140, source: "boss" });
+        spawnObstacle("fake_tracker", { x: centerX + 20, y: 140, source: "boss" });
+        spawnObstacle("splitter", { x: centerX - 20, y: 160, source: "boss" });
+      } else {
+        spawnObstacle("bouncer", { x: 50, y: 140, source: "boss" });
+        spawnObstacle("bouncer", { x: W - 80, y: 140, source: "boss" });
+        spawnObstacle("wide", { x: centerX - 60, y: 120, source: "boss" });
+      }
+    }
+
+    function endBossPhase() {
+      bossMode = false;
+      bossEncounter++;
+      nextBossScore += 50;
+      removeBoss();
+      clearObstacles();
+      score += 10;
+      level += 2;
+      updateHUD();
+    }
+
+    // ✨ 게임 클리어 함수 추가
+    function winGame() {
+      gameCleared = true;
+      removeBoss();
+      clearObstacles();
+      gameClearUI.style.display = "flex";
+      if (rafId) cancelAnimationFrame(rafId);
+    }
+
+    function isCollision(a, b) {
+      const shrinkX = 8;
+      const shrinkY = 8;
+      return !(
+        a.right - shrinkX < b.left + shrinkX ||
+        a.left + shrinkX > b.right - shrinkX ||
+        a.bottom - shrinkY < b.top + shrinkY ||
+        a.top + shrinkY > b.bottom - shrinkY
+      );
+    }
+
+    function updateDifficultyFromScore() {
+      const newLevel = Math.floor(score / 15) + 1;
+      if (newLevel !== level) level = newLevel;
+    }
+
+    function endGame() {
+      gameOver = true;
+      gameOverUI.style.display = "flex";
+      if (rafId) cancelAnimationFrame(rafId);
+    }
+
+    function resetGame() {
+      if (rafId) cancelAnimationFrame(rafId);
+
+      clearObstacles();
+      removeBoss();
+
+      playerX = (W - playerW) / 2;
+      playerVX = 0;
+      score = 0;
+      level = 1;
+      
+      nextBossScore = 50;
+      bossEncounter = 1;
+      gameOver = false;
+      gameCleared = false; // 클리어 상태 초기화
+      bossMode = false;
+
+      hasDash = true;
+      isDashing = false;
+      player.classList.remove("dashing");
+
+      regularSpawnTimer = 0;
+      bossWaveTimer = 0;
+      bossPhaseTime = 0;
+      lastTime = 0;
+
+      gameOverUI.style.display = "none";
+      gameClearUI.style.display = "none"; // 클리어 UI 숨김
+      updatePlayer();
+      updateHUD();
+
+      rafId = requestAnimationFrame(gameLoop);
+    }
+
+    function gameLoop(timestamp) {
+      if (gameOver || gameCleared) return;
+
+      if (!lastTime) lastTime = timestamp;
+      const deltaMs = Math.min(32, timestamp - lastTime); 
+      lastTime = timestamp;
+      const dt = deltaMs / 16.67; 
+
+      let currentPlayerSpeed = basePlayerSpeed;
+      if (isDashing) {
+          dashTimer -= deltaMs;
+          currentPlayerSpeed = basePlayerSpeed * 1.8; 
+          
+          if (dashTimer % 1000 < deltaMs) { 
+              updateHUD(); 
+          }
+
+          if (dashTimer <= 0) {
+              isDashing = false;
+              player.classList.remove("dashing");
+              updateHUD();
+          }
+      }
+
+      playerVX = 0;
+      if (keys.left && !keys.right) playerVX = -currentPlayerSpeed;
+      if (keys.right && !keys.left) playerVX = currentPlayerSpeed;
+
+      playerX += playerVX * dt;
+      playerX = clamp(playerX, 0, W - playerW);
+      updatePlayer();
+
+      if (score >= nextBossScore && !bossMode) {
+        startBossPhase();
+      }
+
+      if (bossMode && boss) {
+        bossPhaseTime += dt;
+        boss.x = (W - 160) / 2 + Math.sin(bossPhaseTime * 0.03) * (W * 0.35);
+        bossEl.style.left = boss.x + "px";
+        bossEl.style.top = (50 + Math.sin(bossPhaseTime * 0.05) * 15) + "px";
+
+        bossWaveTimer += deltaMs;
+        const bossWaveInterval = Math.max(300, 1000 - (bossEncounter * 100));
+
+        if (bossWaveTimer >= bossWaveInterval) {
+          bossWaveTimer = 0;
+          spawnBossWave();
+        }
+      } else {
+        regularSpawnTimer += deltaMs;
+        const spawnInterval = Math.max(150, 600 - (level - 1) * 50);
+
+        if (regularSpawnTimer >= spawnInterval) {
+          regularSpawnTimer = 0;
+          spawnRegularObstacle();
+        }
+      }
+
+      const playerRect = player.getBoundingClientRect();
+
+      for (let i = obstacles.length - 1; i >= 0; i--) {
+        const o = obstacles[i];
+        o.age += deltaMs;
+
+        if (o.type === "splitter" && !o.splitDone && o.y > H * 0.4) {
+          o.splitDone = true;
+          spawnShardPair(o.x + o.size / 2, o.y + o.size / 2);
+          o.el.remove();
+          obstacles.splice(i, 1);
+          continue;
+        }
+
+        o.y += o.speed * dt;
+
+        if (o.type === "zigzag") {
+          o.zigzagPhase += 0.1 * dt;
+          o.x += Math.sin(o.zigzagPhase) * (3.0 + level * 0.1) * dt;
+        }
+
+        if (o.type === "tracker") {
+          const targetX = playerX + playerW / 2 - o.size / 2;
+          const move = (targetX - o.x) * o.homing * dt * 60;
+          o.x += clamp(move, -1.5, 1.5);
+        }
+
+        if (o.type === "fake_tracker") {
+          if (!o.straightAfterLure) {
+            const targetX = playerX + playerW / 2 - o.size / 2;
+            const move = (targetX - o.x) * o.homing * dt * 60;
+            o.x += clamp(move, -1.8, 1.8);
+
+            if (o.age >= o.lureTime) {
+              o.straightAfterLure = true;
+              o.speed += 3.0; 
+              o.vx = 0;
+            }
+          } else {
+            o.x += o.vx * dt;
+          }
+        }
+
+        if (o.type === "predictor") {
+          const move = (o.predictorTargetX - o.x) * o.homing * dt * 60;
+          o.x += clamp(move, -1.8, 1.8);
+
+          if (o.age > 800) {
+            o.predictorTargetX = clamp(playerX + playerVX * 10, 0, W - o.size);
+          }
+        }
+
+        if (o.type === "bouncer" || o.type === "shard") {
+          o.x += o.vx * dt;
+          if (o.x <= 0) {
+            o.x = 0;
+            o.vx *= -1;
+          }
+          if (o.x + o.size >= W) {
+            o.x = W - o.size;
+            o.vx *= -1;
+          }
+        }
+
+        o.x = clamp(o.x, 0, W - o.size);
+        o.el.style.left = o.x + "px";
+        o.el.style.top = o.y + "px";
+
+        const obstacleRect = o.el.getBoundingClientRect();
+
+        if (!isDashing && isCollision(playerRect, obstacleRect)) {
+          endGame();
+          return;
+        }
+
+        if (o.y > H + 100) {
+          o.el.remove();
+          obstacles.splice(i, 1);
+
+          if (o.source !== "boss") {
+            score += 1;
+            updateDifficultyFromScore();
+            updateHUD();
+          } else if (bossMode) {
+            bossCurrentHP -= 1;
+            updateBossHP();
+            
+            // 🛠️ 보스 처치 로직 수정: 4번째 보스 처치 시 엔딩 처리!
+            if (bossCurrentHP <= 0) {
+              if (bossEncounter === 4) {
+                winGame();
+              } else {
+                endBossPhase();
+              }
+              break; 
+            }
+          }
+        }
+      }
+
+      if (!gameOver && !gameCleared) {
+        rafId = requestAnimationFrame(gameLoop);
+      }
+    }
+
+    document.addEventListener("keydown", (e) => {
+      const key = e.key.toLowerCase();
+      if (key === "arrowleft" || key === "a") keys.left = true;
+      if (key === "arrowright" || key === "d") keys.right = true;
+      if (key === "enter" && (gameOver || gameCleared)) resetGame();
+      
+      if (e.code === "Space" && hasDash && !isDashing && !gameOver && !gameCleared) {
+          hasDash = false;
+          isDashing = true;
+          dashTimer = 5000; 
+          player.classList.add("dashing");
+          updateHUD();
+      }
+    });
+
+    document.addEventListener("keyup", (e) => {
+      const key = e.key.toLowerCase();
+      if (key === "arrowleft" || key === "a") keys.left = false;
+      if (key === "arrowright" || key === "d") keys.right = false;
+    });
+
+    restartBtn.addEventListener("click", resetGame);
+    clearRestartBtn.addEventListener("click", resetGame);
+
+    updatePlayer();
+    updateHUD();
+    rafId = requestAnimationFrame(gameLoop);
+  </script>
+</body>
+</html>
