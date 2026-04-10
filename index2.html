@@ -1,0 +1,352 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <title>Starcraft JS - Smart Combat & Balanced Start</title>
+    <style>
+        body { margin: 0; background-color: #111; color: white; overflow: hidden; font-family: 'Courier New', monospace; user-select: none; }
+        canvas { display: block; background: #1a1a1a; cursor: crosshair; }
+        #ui { position: absolute; bottom: 10px; left: 10px; background: rgba(0,0,0,0.85); padding: 15px; border: 2px solid #555; border-radius: 5px; width: 320px; pointer-events: none; }
+        .stats-row { display: flex; justify-content: space-between; margin-bottom: 5px; }
+        .value { font-weight: bold; color: #0f0; }
+        .enemy-value { color: #f33; }
+        .instructions { font-size: 11px; color: #ccc; line-height: 1.4; margin-top: 10px; }
+        #drag-box { position: absolute; border: 1px solid #0f0; background: rgba(0, 255, 0, 0.1); display: none; pointer-events: none; }
+        #build-guide { position: absolute; width: 60px; height: 60px; border: 2px solid rgba(0, 255, 0, 0.6); background: rgba(0, 255, 0, 0.2); display: none; pointer-events: none; }
+    </style>
+</head>
+<body>
+
+<canvas id="gameCanvas"></canvas>
+<div id="drag-box"></div>
+<div id="build-guide"></div>
+
+<div id="ui">
+    <div class="stats-row"><span>Player Minerals:</span><span id="pMin" class="value">200</span></div>
+    <div class="stats-row"><span>Enemy Minerals:</span><span id="eMin" class="enemy-value">200</span></div>
+    <div id="msg" style="color: yellow; font-size: 12px; height: 15px; margin-top:5px;"></div>
+    <div class="instructions">
+        <strong>[생산/건설]</strong><br>
+        - 본진: 일꾼(50M) / 배럭: 해병(50M)<br>
+        - 일꾼 선택 후 B -> B: 배럭(150M) 건설<br>
+        <strong>[전투 시스템]</strong><br>
+        - 적군도 당신과 똑같이 자원을 캐고 배럭을 짓습니다.<br>
+        - 이동 중 적 발견 시 자동으로 교전합니다.
+    </div>
+</div>
+
+<script>
+const canvas = document.getElementById('gameCanvas');
+const ctx = canvas.getContext('2d');
+const dragBoxEl = document.getElementById('drag-box');
+const buildGuideEl = document.getElementById('build-guide');
+
+canvas.width = window.innerWidth;
+canvas.height = window.innerHeight;
+
+let mins = { player: 200, enemy: 200 };
+let selectedUnits = [];
+let buildings = [], units = [], resources = [];
+let buildMode = null, builderUnit = null;
+let dragStart = { x: 0, y: 0 }, isDragging = false;
+
+const dist = (x1, y1, x2, y2) => Math.sqrt((x2-x1)**2 + (y2-y1)**2);
+const log = (m) => { document.getElementById('msg').innerText = m; setTimeout(()=>document.getElementById('msg').innerText='', 2000); };
+
+class Building {
+    constructor(x, y, team, type) {
+        this.x = x; this.y = y; this.team = team; this.type = type;
+        this.size = 60;
+        this.hp = type === 'BASE' ? 1000 : 500;
+        this.maxHp = this.hp;
+        this.color = team === 'player' ? "#004488" : "#880000";
+    }
+    draw() {
+        ctx.fillStyle = this.color;
+        ctx.fillRect(this.x, this.y, this.size, this.size);
+        ctx.strokeStyle = "white";
+        ctx.strokeRect(this.x, this.y, this.size, this.size);
+        ctx.fillStyle = "red"; ctx.fillRect(this.x, this.y-10, this.size, 5);
+        ctx.fillStyle = "#0f0"; ctx.fillRect(this.x, this.y-10, this.size * (this.hp/this.maxHp), 5);
+        ctx.fillStyle = "white"; ctx.font = "10px Arial"; ctx.fillText(this.type, this.x+5, this.y+35);
+    }
+}
+
+class Resource {
+    constructor(x, y) { this.x = x; this.y = y; this.size = 30; }
+    draw() {
+        ctx.fillStyle = "#00d4ff";
+        ctx.fillRect(this.x, this.y, this.size, this.size);
+    }
+}
+
+class Unit {
+    constructor(x, y, team, type) {
+        this.x = x; this.y = y; this.team = team; this.type = type;
+        this.size = type === 'WORKER' ? 12 : 14;
+        this.radius = this.size/2;
+        this.hp = type === 'WORKER' ? 40 : 50;
+        this.maxHp = this.hp;
+        this.speed = type === 'WORKER' ? 2 : 1.5;
+        this.range = type === 'WORKER' ? 25 : 120;
+        this.damage = type === 'WORKER' ? 2 : 6;
+        this.atkCooldown = 0;
+        this.state = 'IDLE';
+        this.target = null;
+        this.miningProgress = 0;
+        this.inventory = 0;
+    }
+
+    findNearestEnemy() {
+        let nearest = null;
+        let minDist = this.range + 50; 
+
+        units.forEach(u => {
+            if (u.team !== this.team && u.hp > 0) {
+                let d = dist(this.x, this.y, u.x, u.y);
+                if (d < minDist) { minDist = d; nearest = u; }
+            }
+        });
+        buildings.forEach(b => {
+            if (b.team !== this.team && b.hp > 0) {
+                let d = dist(this.x, this.y, b.x + 30, b.y + 30);
+                if (d < minDist) { minDist = d; nearest = b; }
+            }
+        });
+        return nearest;
+    }
+
+    update() {
+        if (this.hp <= 0) return;
+        if (this.atkCooldown > 0) this.atkCooldown--;
+
+        // 유닛 밀어내기 (충돌 방지)
+        units.forEach(u => {
+            if (u === this || u.hp <= 0) return;
+            let d = dist(this.x, this.y, u.x, u.y);
+            if (d < this.radius + u.radius) {
+                let ang = Math.atan2(this.y - u.y, this.x - u.x);
+                this.x += Math.cos(ang) * 0.5;
+                this.y += Math.sin(ang) * 0.5;
+            }
+        });
+
+        // 스마트 전투 AI: 이동 중이거나 대기 중일 때 사거리 내 적 감지
+        let nearbyEnemy = this.findNearestEnemy();
+        if (this.state === 'IDLE' || this.state === 'MOVING') {
+            if (nearbyEnemy) {
+                let d = dist(this.x, this.y, nearbyEnemy.x + (nearbyEnemy.size/2 || 0), nearbyEnemy.y + (nearbyEnemy.size/2 || 0));
+                if (d <= this.range) {
+                    this.state = 'ATTACK_MOVE';
+                    this.target = nearbyEnemy;
+                }
+            }
+        }
+
+        switch(this.state) {
+            case 'IDLE': break;
+            case 'MOVING':
+                this.moveTowards(this.target.x, this.target.y, () => { this.state = 'IDLE'; });
+                break;
+            case 'ATTACK_MOVE':
+                if (!this.target || this.target.hp <= 0) {
+                    this.target = nearbyEnemy; 
+                    if (!this.target) { this.state = 'IDLE'; return; }
+                }
+                let tx = this.target.x + (this.target.size/2 || 0);
+                let ty = this.target.y + (this.target.size/2 || 0);
+                let dToTar = dist(this.x, this.y, tx, ty);
+
+                if (dToTar > this.range) {
+                    this.moveTowards(tx, ty);
+                } else if (this.atkCooldown <= 0) {
+                    this.target.hp -= this.damage;
+                    this.atkCooldown = 35;
+                }
+                break;
+            case 'MINING':
+                if (!this.target) { this.state = 'IDLE'; return; }
+                if (dist(this.x, this.y, this.target.x + 15, this.target.y + 15) > 25) {
+                    this.moveTowards(this.target.x + 15, this.target.y + 15);
+                } else {
+                    this.miningProgress += 0.5;
+                    if (this.miningProgress >= 100) { this.inventory = 8; this.miningProgress = 0; this.state = 'RETURNING'; }
+                }
+                break;
+            case 'RETURNING':
+                let base = buildings.find(b => b.team === this.team && b.type === 'BASE');
+                if (base) {
+                    this.moveTowards(base.x+30, base.y+30, () => {
+                        mins[this.team] += this.inventory; this.inventory = 0; updateUI(); this.state = 'MINING';
+                    });
+                }
+                break;
+            case 'BUILDING':
+                this.moveTowards(this.target.x, this.target.y, () => {
+                    this.miningProgress += 0.3;
+                    if (this.miningProgress >= 100) {
+                        buildings.push(new Building(this.target.x, this.target.y, this.team, this.target.type));
+                        this.state = 'IDLE'; this.miningProgress = 0;
+                    }
+                });
+                break;
+        }
+    }
+
+    moveTowards(tx, ty, onArrive) {
+        let d = dist(this.x, this.y, tx, ty);
+        if (d > 5) {
+            this.x += ((tx - this.x) / d) * this.speed;
+            this.y += ((ty - this.y) / d) * this.speed;
+        } else if (onArrive) onArrive();
+    }
+
+    draw() {
+        if (this.hp <= 0) return;
+        ctx.fillStyle = this.team === 'player' ? (selectedUnits.includes(this) ? "yellow" : "white") : "#ff4444";
+        if (this.type === 'MARINE') {
+            ctx.beginPath(); ctx.arc(this.x, this.y, this.radius, 0, Math.PI*2); ctx.fill();
+        } else {
+            ctx.fillRect(this.x-this.radius, this.y-this.radius, this.size, this.size);
+        }
+        if (this.miningProgress > 0) {
+            ctx.fillStyle = "cyan"; ctx.fillRect(this.x-10, this.y-15, this.miningProgress/5, 3);
+        }
+        if (this.inventory > 0) {
+            ctx.fillStyle = "cyan"; ctx.fillRect(this.x-3, this.y-this.radius-5, 6, 6);
+        }
+    }
+}
+
+function init() {
+    // 플레이어 시작 (0,0 방향)
+    buildings.push(new Building(50, 50, 'player', 'BASE'));
+    resources.push(new Resource(30, 160), new Resource(100, 160));
+    for(let i=0; i<4; i++) units.push(new Unit(80 + i*15, 120, 'player', 'WORKER'));
+
+    // 적 시작 (대각선 끝)
+    buildings.push(new Building(canvas.width-110, canvas.height-110, 'enemy', 'BASE'));
+    resources.push(new Resource(canvas.width-60, canvas.height-190), new Resource(canvas.width-130, canvas.height-190));
+    for(let i=0; i<4; i++) units.push(new Unit(canvas.width-100-i*15, canvas.height-150, 'enemy', 'WORKER'));
+}
+
+function updateUI() {
+    document.getElementById('pMin').innerText = Math.floor(mins.player);
+    document.getElementById('eMin').innerText = Math.floor(mins.enemy);
+}
+
+function runAI() {
+    const myBase = buildings.find(b => b.team === 'enemy' && b.type === 'BASE');
+    if (!myBase) return;
+
+    const myWorkers = units.filter(u => u.team === 'enemy' && u.type === 'WORKER');
+    const myMarines = units.filter(u => u.team === 'enemy' && u.type === 'MARINE');
+    const myBaracks = buildings.find(b => b.team === 'enemy' && b.type === 'BARRACKS');
+
+    // 적 일꾼 채집
+    myWorkers.forEach(w => { if (w.state === 'IDLE') { w.target = resources[resources.length-1]; w.state = 'MINING'; } });
+
+    // 적 일꾼 생산
+    if (mins.enemy >= 50 && myWorkers.length < 6) {
+        mins.enemy -= 50; units.push(new Unit(myBase.x - 20, myBase.y + 20, 'enemy', 'WORKER'));
+    }
+
+    // 적 배럭 건설
+    if (mins.enemy >= 150 && !myBaracks) {
+        const builder = myWorkers[0];
+        if (builder) {
+            mins.enemy -= 150;
+            builder.target = { x: myBase.x - 120, y: myBase.y - 20, type: 'BARRACKS' };
+            builder.state = 'BUILDING';
+        }
+    }
+
+    // 적 해병 생산
+    if (myBaracks && mins.enemy >= 50 && myMarines.length < 10) {
+        mins.enemy -= 50; units.push(new Unit(myBaracks.x + 30, myBaracks.y + 80, 'enemy', 'MARINE'));
+    }
+
+    // 적 공격 로직: 가는 길의 적과 싸우며 본진으로 돌진
+    if (myMarines.length >= 6) {
+        const playerBase = buildings.find(b => b.team === 'player' && b.type === 'BASE');
+        if (playerBase) {
+            myMarines.forEach(m => {
+                if (m.state === 'IDLE') { m.state = 'ATTACK_MOVE'; m.target = playerBase; }
+            });
+        }
+    }
+}
+
+function loop() {
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    buildings = buildings.filter(b => b.hp > 0);
+    units = units.filter(u => u.hp > 0);
+    resources.forEach(r => r.draw());
+    buildings.forEach(b => b.draw());
+    units.forEach(u => { u.update(); u.draw(); });
+    if (buildMode === 'PLACING') buildGuideEl.style.display = 'block';
+    requestAnimationFrame(loop);
+}
+
+canvas.addEventListener('mousedown', e => {
+    const mx = e.clientX, my = e.clientY;
+    if (e.button === 0) {
+        if (buildMode === 'PLACING') {
+            builderUnit.target = { x: mx-30, y: my-30, type: 'BARRACKS' };
+            builderUnit.state = 'BUILDING';
+            buildMode = null; buildGuideEl.style.display = 'none'; return;
+        }
+        const b = buildings.find(b => mx > b.x && mx < b.x+60 && my > b.y && my < b.y+60 && b.team === 'player');
+        if (b) {
+            if (b.type === 'BASE' && mins.player >= 50) { mins.player -= 50; units.push(new Unit(b.x+70, b.y+70, 'player', 'WORKER')); }
+            else if (b.type === 'BARRACKS' && mins.player >= 50) { mins.player -= 50; units.push(new Unit(b.x+30, b.y+80, 'player', 'MARINE')); }
+            updateUI(); return;
+        }
+        isDragging = true; dragStart = { x: mx, y: my };
+    }
+});
+
+window.addEventListener('mousemove', e => {
+    if (isDragging) {
+        const x = Math.min(dragStart.x, e.clientX), y = Math.min(dragStart.y, e.clientY);
+        const w = Math.abs(dragStart.x - e.clientX), h = Math.abs(dragStart.y - e.clientY);
+        dragBoxEl.style.left = x+'px'; dragBoxEl.style.top = y+'px';
+        dragBoxEl.style.width = w+'px'; dragBoxEl.style.height = h+'px'; dragBoxEl.style.display = 'block';
+    }
+    if (buildMode === 'PLACING') { buildGuideEl.style.left = (e.clientX-30)+'px'; buildGuideEl.style.top = (e.clientY-30)+'px'; }
+});
+
+window.addEventListener('mouseup', e => {
+    if (e.button === 0 && isDragging) {
+        const lx = Math.min(dragStart.x, e.clientX), rx = Math.max(dragStart.x, e.clientX);
+        const ty = Math.min(dragStart.y, e.clientY), by = Math.max(dragStart.y, e.clientY);
+        selectedUnits = units.filter(u => u.team === 'player' && u.x > lx && u.x < rx && u.y > ty && u.y < by);
+        isDragging = false; dragBoxEl.style.display = 'none';
+    }
+});
+
+canvas.addEventListener('contextmenu', e => {
+    e.preventDefault();
+    const mx = e.clientX, my = e.clientY;
+    const targetEnemy = units.find(u => dist(mx, my, u.x, u.y) < 20 && u.team === 'enemy') || 
+                        buildings.find(b => mx > b.x && mx < b.x+60 && my > b.y && my < b.y+60 && b.team === 'enemy');
+    const targetMin = resources.find(r => mx > r.x && mx < r.x+30 && my > r.y && my < r.y+30);
+
+    selectedUnits.forEach(u => {
+        if (targetEnemy) { u.state = 'ATTACK_MOVE'; u.target = targetEnemy; }
+        else if (targetMin && u.type === 'WORKER') { u.state = 'MINING'; u.target = targetMin; }
+        else { u.state = 'MOVING'; u.target = { x: mx, y: my }; }
+    });
+});
+
+window.addEventListener('keydown', e => {
+    if (e.key.toLowerCase() === 'b' && selectedUnits.some(u => u.type === 'WORKER')) {
+        if (buildMode === 'PENDING') { buildMode = 'PLACING'; builderUnit = selectedUnits.find(u => u.type === 'WORKER'); log("Place Barracks"); }
+        else { buildMode = 'PENDING'; log("Press B again for Barracks (150M)"); }
+    }
+});
+
+init(); updateUI(); loop(); setInterval(runAI, 1000);
+</script>
+</body>
+</html>
